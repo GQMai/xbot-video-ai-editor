@@ -1,0 +1,27 @@
+{
+ "period": 1,
+ "offset_s": 0.0,
+ "edl": [
+  {
+   "idx": 1,
+   "dur": 10.0,
+   "cam": 2,
+   "src0": 100.0,
+   "a_src_cam1": 100.0,
+   "b_src_cam1": 110.0,
+   "note": "cam2 main"
+  },
+  {
+   "idx": 2,
+   "dur": 12.0,
+   "cam": 1,
+   "src0": 200.0,
+   "a_src_cam1": 200.0,
+   "b_src_cam1": 212.0,
+   "note": "cam1 fallback (cam2 unstable)"
+  }
+ ],
+ "shot_windows": {
+  "1": ["shot", 103.0, 110.0]
+ }
+}

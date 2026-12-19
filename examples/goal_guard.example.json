@@ -1,0 +1,6 @@
+{
+ "1": [
+  {"t": 123.4, "team": "home", "note": "our goal - must be fully covered"},
+  {"t": 456.7, "team": "away", "note": "opponent goal - must not be inside any clip"}
+ ]
+}

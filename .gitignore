@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+# local media / outputs (never commit user footage)
+data/
+videos/
+out/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.npy
+*.npz
+_work/

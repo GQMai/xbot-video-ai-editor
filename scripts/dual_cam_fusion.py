@@ -13,6 +13,9 @@ Thresholds are calibrated by binary search so decoded clip duration / span ~= ta
 then hysteresis decoding: core >= hi, extend while >= lo (lo = hi - band), merge gaps
 <= max_gap, drop clips < min_dur.
 
+Single-camera mode: omit --cam2 (and/or pass --weights 1.0 0.0 0.0) to run calibration
+and decoding on a single score stream from that camera only.
+
 Also supports --eval-gt gt.json ([ [a,b], ... ] in cam1 seconds) to print recall /
 coverage / precision / F1 / matches / boundary errors.
 

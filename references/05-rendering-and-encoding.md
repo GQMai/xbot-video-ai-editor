@@ -23,10 +23,17 @@
 ## 3. 渲染器用法
 
 ```bash
+# 双机位
 python scripts/render_multicam_edl.py \
   --edl out/edl_1.json --cam1 data/cam1.mp4 --cam2 data/cam2.mp4 \
   --out out/period1_h265.mp4 --crf 28 --workers 3 --fps 30 \
   [--bar out/bar.png] [--no-clock] [--clock-font /path/to/font.ttc] [--no-replay]
+
+# 单机位：省略 --cam2（或加 --single-cam）→ 全部片段 cam=1、忽略 shot_windows、无回放
+python scripts/render_multicam_edl.py \
+  --edl out/edl_single.json --cam1 data/cam1.mp4 \
+  --out out/period1_h265.mp4 --crf 28 --workers 3 \
+  [--bar out/bar.png] [--no-clock] [--clock-font /path/to/font.ttc]
 ```
 
 行为：

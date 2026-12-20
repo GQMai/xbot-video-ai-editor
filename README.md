@@ -1,48 +1,55 @@
 # Xbot Video AI Editor
 
-> 从 Xbot / XbotGo 双机位整场足球录像，自动剪出多机位高光集锦的 AI Agent Skill。
-> 双机位独立识别 → 交叉验证加权融合 → 事件硬约束 → 回放有效性 → H.265 成片。
+> 从 Xbot / XbotGo 整场足球录像，自动剪出高光集锦的 AI Agent Skill。
+> **支持双机位与单机位**：双机位 = 独立识别 → 交叉验证加权融合；单机位 = 单路模型 + 快攻通道 + 事件硬约束。全流程 H.265 成片。
+
+[简体中文](README.md) | [English](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ## 这是什么
 
-一套面向「夜间业余足球 / 自动跟拍机位」的实战剪辑方法论 + 可复用脚本，打包为通用 Skill（可直接放到 `.trae/skills/`、`.claude/skills/` 等 Agent 技能目录使用）。
+一套面向「夜间业余足球 / 自动跟拍或固定机位」的实战剪辑方法论 + 可复用脚本，打包为通用 Skill（可直接放到 `.trae/skills/`、`.claude/skills/` 等 Agent 技能目录使用）。
 
 核心不是「调一个模型」，而是把四件事做对：
 
-1. **双机位同步校准**：用音频/画面把机位 2 映射到机位 1 时间轴，并多点复核漂移。
-2. **双机位各自独立识别，再做交叉验证**：每台机位只用自己画面的特征、各自训练/推理，得到各自的候选集与分数；再按权重融合（含一致性加分）。不拿一个机位的判断直接覆盖另一个。
+1. **时间轴对齐**：双机位先用音频互相关 + 画面多点复核把机位 2 映射到机位 1；单机位跳过这一步。
+2. **识别（双机位：独立 + 交叉验证；单机位：单路 + 事件通道）**：
+   - 双机位：每台机位只用自己画面的特征各自训练/推理，得到各自候选与分数，再按权重融合（含一致性加分）；
+   - 单机位：只对该机位训练视觉模型，输出逐帧分数 + 迟滞解码；额外用「停顿后短窗爆发 + 进攻方阵线前推」快攻通道补漏，锚点与人工抽帧兜底。
 3. **进球/哨声/死球事件规则**：哨声只当「死球时间戳」，进球必须视觉确认；已确认进球写成硬约束（必须覆盖 / 必须剔除）。
-4. **回放与输出工程化**：只回放「另一机位确实拍到动作」的片段；正片只换机位不中途硬切；全流程单文件 H.265（hvc1 + faststart）。
+4. **回放与输出工程化**：双机位只回放「另一机位确实拍到动作」的片段；单机位默认不做回放；正片只换机位不中途硬切；全流程单文件 H.265（hvc1 + faststart）。
 
 ## 目录结构
 
 ```
 .
 ├── SKILL.md                         # Skill 主文件：触发条件、工作流、验收标准
+├── README.md / README.en.md         # 中/英文说明
 ├── references/
 │   ├── 01-setup-and-calibration.md  # 素材检查、双机位同步与校准
 │   ├── 02-highlight-detection.md    # 单机位特征/模型、双机位融合、指标与回归校验
 │   ├── 03-goal-and-whistle-rules.md # 哨声审计、视觉确认进球、goal_guard 硬约束
 │   ├── 04-multicam-editing-and-replays.md # 主机位/回退/回放有效性与剪辑规则
 │   ├── 05-rendering-and-encoding.md # H.265 渲染、时钟条、concat 与验片
-│   └── 06-lessons-learned.md        # 踩坑清单与经验教训
+│   ├── 06-lessons-learned.md        # 踩坑清单与经验教训
+│   └── 07-single-camera-mode.md     # 单机位完整流程与注意事项
 ├── scripts/
 │   ├── calibrate_offset.py          # 双机位音频偏移估计
-│   ├── whistle_audit.py             # 哨声审计（区分单声死球哨与成簇终场哨）
-│   ├── dual_cam_fusion.py           # 双机位分数融合、阈值校准、候选片段解码与评估
+│   ├── whistle_audit.py             # 哨声审计（单声死球哨 vs 成簇终场哨）
+│   ├── dual_cam_fusion.py           # 单/双机位分数融合、阈值校准、候选片段解码与评估
 │   ├── goal_guard.py                # 进球硬约束校验
-│   └── render_multicam_edl.py       # 通用多机位 EDL 渲染器（libx265 / hvc1）
+│   └── render_multicam_edl.py       # 通用多机位/单机位 EDL 渲染器（libx265 / hvc1）
 ├── examples/
-│   ├── edl.example.json
+│   ├── edl.example.json             # 双机位 EDL（含回放窗口）
+│   ├── edl_singlecam.example.json   # 单机位 EDL（全部 cam=1，无回放）
 │   ├── goal_guard.example.json
 │   └── scores.example.csv
 ├── LICENSE
 └── README.md
 ```
 
-## 快速开始
+## 快速开始（双机位）
 
 ```bash
 # 1) 检查素材（分辨率/帧率/时长/音轨）
@@ -72,6 +79,28 @@ python scripts/render_multicam_edl.py \
   --out out/highlight_h265.mp4 --crf 28 --workers 3
 ```
 
+## 快速开始（单机位）
+
+```bash
+# 1) 抽取音频 + 哨声审计（同双机位，无需 offset）
+ffmpeg -y -i data/cam1.mp4 -vn -ac 1 -ar 16000 data/cam1.wav
+python scripts/whistle_audit.py data/cam1.wav --out out/whistles.json
+
+# 2) 只对这台机位训练/推理一个模型，输出单列分数 CSV（t,score），见 references/07
+# 3) 单路校准阈值 + 解码（不传 --cam2 即单机位模式）
+python scripts/dual_cam_fusion.py \
+  --cam1 out/scores_cam1.csv --weights 1.0 0.0 0.0 \
+  --target-frac 0.23 --min-dur 6 --max-gap 2.5 --out out/clips.json
+
+# 4) 进球硬约束校验（同双机位）
+python scripts/goal_guard.py --guard examples/goal_guard.example.json --clips out/clips.json
+
+# 5) 单机位 EDL：全部条目 cam=1、无 shot_windows；渲染时不传 --cam2（自动单机位、跳过回放）
+python scripts/render_multicam_edl.py \
+  --edl examples/edl_singlecam.example.json --cam1 data/cam1.mp4 \
+  --out out/highlight_h265.mp4 --crf 28 --workers 3
+```
+
 > 输入/输出仅为示例占位路径，脚本全部参数化，运行前请按自己的素材修改。
 
 ## 作为 Agent Skill 安装
@@ -81,12 +110,13 @@ python scripts/render_multicam_edl.py \
 - Trae：`.trae/skills/xbot-video-ai-editor/`
 - Claude Code：`.claude/skills/xbot-video-ai-editor/`
 
-Agent 会在你提出「剪辑 Xbot 足球集锦 / 选高光片段 / 重剪某一节 / 双机位回放」等需求时加载 `SKILL.md` 并按其工作流执行。
+Agent 会在你提出「剪辑 Xbot 足球集锦 / 选高光片段 / 重剪某一节 / 单机位或双机位回放」等需求时加载 `SKILL.md` 并按其工作流执行。
 
 ## 适用与限制
 
-- **适用**：固定/跟拍双机位（如 XbotGo 类自动跟踪相机）、业余 8 人/11 人制、夜间或灯光球场、无解说无记分牌；也适用于有解说/记分牌素材（可额外利用）。
-- **数据依赖**：需要本场人工确认样本（哪怕只是一节人工集锦或 20 段手标区间）来做阈值与权重校准；没有样本时只能给保守默认值，质量会明显下降。
+- **适用**：单机位（跟踪自动变焦 / 固定广角）或双机位（如 XbotGo 类自动跟踪相机 + 对面机位）、业余 8 人/11 人制、夜间或灯光球场、无解说无记分牌；也适用于有解说/记分牌素材（可额外利用）。
+- **单机位说明**：没有交叉验证通道，质量更依赖已确认样本、锚点与人工抽帧复核；默认不做回放；详见 `references/07-single-camera-mode.md`。
+- **数据依赖**：需要本场人工确认样本（哪怕一节人工集锦或 20 段手标区间）来做阈值与权重校准；没有样本时只能给保守默认值，质量会明显下降。
 - **诚实限制**：纯视觉/音频信号模型对"进攻集锦"的帧级 AUC 上限约 0.68–0.78，不能替代视觉确认；每节务必保留人工/视觉抽查环节，尤其是短促快攻与定位球。
 - **隐私**：本仓库不含任何真实比赛素材、队名、日期、场地、比分或个人路径；示例均为脱敏占位数据。
 

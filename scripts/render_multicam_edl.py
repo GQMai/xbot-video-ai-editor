@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Generic multicam highlight renderer (H.265 / hvc1, single output file).
+"""Generic single/dual-camera highlight renderer (H.265 / hvc1, single output file).
 
 Reads an EDL JSON:
 {
@@ -12,6 +12,11 @@ Reads an EDL JSON:
   "shot_windows": {"1": ["shot", 104.0, 110.0]}   # optional replays (cam1 time, other camera used)
 }
 
+Modes:
+  * Dual-camera: pass both --cam1 and --cam2; live clips use e['cam'], replays use the other camera.
+  * Single-camera: pass ONLY --cam1 (omit --cam2) or add --single-cam. All clips are forced to
+    cam1 (src0 = a_src_cam1), shot_windows are ignored and no replays are rendered.
+
 For each live clip: video from the chosen camera, audio always from cam1.
 For each shot_window: normal-speed single-angle replay from the OTHER camera.
 Optional score bar PNG overlay and running match clock (cam1 source time).
@@ -19,9 +24,11 @@ Optional score bar PNG overlay and running match clock (cam1 source time).
 Output: libx265 parts -> stream-copy concat -> <out> (hvc1, faststart). Temp parts removed.
 
 Usage:
-  python render_multicam_edl.py --edl edl.json --cam1 cam1.mp4 --cam2 cam2.mp4 --out out.mp4 \
-      [--ffmpeg ffmpeg] [--crf 28] [--preset medium] [--fps 30] [--workers 3] \
-      [--bar bar.png] [--no-clock] [--clock-font font.ttc] [--no-replay]
+  dual:   python render_multicam_edl.py --edl edl.json --cam1 cam1.mp4 --cam2 cam2.mp4 --out out.mp4
+  single: python render_multicam_edl.py --edl edl_single.json --cam1 cam1.mp4 --out out.mp4 [--no-replay]
+  options: [--single-cam] [--ffmpeg ffmpeg] [--crf 28] [--preset medium] [--fps 30] [--workers 3]
+           [--bar bar.png] [--bar-pos 32:24] [--clock-x 421] [--clock-y 54] [--clock-font font.ttc]
+           [--period-start S] [--no-clock] [--no-replay]
 """
 import argparse, json, os, shutil, subprocess, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -56,7 +63,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--edl', required=True)
     ap.add_argument('--cam1', required=True)
-    ap.add_argument('--cam2', required=True)
+    ap.add_argument('--cam2', default=None, help='second camera video; omit (or use --single-cam) for single-camera mode')
+    ap.add_argument('--single-cam', action='store_true', help='force single-camera mode (all clips cam1, no replays)')
     ap.add_argument('--out', required=True)
     ap.add_argument('--ffmpeg', default='ffmpeg')
     ap.add_argument('--crf', type=int, default=28)
@@ -77,6 +85,16 @@ def main():
 
     edl_doc = json.load(open(a.edl, encoding='utf-8'))
     offset = float(edl_doc.get('offset_s', 0.0))
+    single = a.single_cam or (not a.cam2)
+    if single:
+        for e in edl_doc.get('edl', []):
+            e['cam'] = 1
+            e['src0'] = float(e['a_src_cam1'])
+            e['note'] = (e.get('note', '') + ' [single-cam]').strip()
+        edl_doc['shot_windows'] = {}
+        a.no_replay = True
+        a.cam2 = a.cam1
+        print('single-camera mode: all clips cam1, replays disabled', flush=True)
     seq = build_sequence(edl_doc, offset, a.no_replay)
     edl_doc['sequence'] = seq
     json.dump(edl_doc, open(os.path.splitext(a.edl)[0] + '_replay.json', 'w', encoding='utf-8'),

@@ -63,3 +63,44 @@
 
 - `src0` 属于该片段所选机位自己的时间轴：`cam=2` 时 `src0 = a_src_cam1 + offset_s`；`cam=1` 时 `src0 = a_src_cam1`。
 - `shot_windows[idx] = [type, w0, w1]` 为回放窗口（机位1 时间）；渲染器自动取另一机位（cam2 自动加 offset）。
+
+## 7. 球出画 / 跟踪丢失救援切换（Ball-out rescue）
+
+> 适用：双机位正片片段内，主机位（通常是跟踪/长焦机位）在进攻中途把球跟丢（球被顶高、大脚转移、变焦重置、甩镜），画面只剩草/人堆；另一机位仍覆盖动作区。单机位没有救援对象，不适用。
+
+**触发条件（必须同时满足）**
+1. 主机位连续丢球/丢失动作 ≥ `min_loss`（建议 1.0–1.5 秒；球检测置信度 <0.5 或跟踪框丢失 + 摇摄异常）；
+2. 另一机位在该窗口 `other_valid = 1`：`scene.json` 中动作区/球门在画面内、`pitch_area_frac` 足够（不是远景小人）、不是甩镜/失焦（见 `00` 的 ROI 与覆盖率）；
+3. 切过去能看清动作（抽帧确认另一机位确实有效），否则**不要切**，宁可保留主机位广角画面。
+
+**防频繁（硬约束）**
+- **去抖**：丢球需持续 ≥`min_loss` 才切；主机位需连续恢复 ≥`min_recover`（建议 2.5 秒）才切回；
+- **冷却**：两次切换间隔 ≥ `cooldown`（建议 8–10 秒）；**每个片段最多 1 次救援切换**（`max_switch=1`）；
+- **最短镜头**：每段机位 ≥ `min_seg`（建议 3 秒）；剩余片段不足 `min_seg` 不切；
+- 进球、射门、点球等关键瞬间以**能看清的一侧**为准：若另一机位才拍到了射门/扑救，正片直接选该机位，不要在关键帧中途来回切；
+- 单机位/另一机位无效/死球阶段：不切。
+
+**防生硬（转场）**
+- 优先在自然断点切（死球、射门后、片段边界）；片段边界的切换保持硬切 `cut`；
+- 片段中段救援切换用**短淡出淡入（dip/fade，0.12–0.2 秒）**：`transition="fade", fade_s=0.15`，渲染器对该片段视频前后加 `fade`（避免直接跳变、方向翻转带来的突兀感）；
+- 进阶可选：0.25–0.4 秒叠化（需重编码合并，不走 concat copy）或短暂画中画（PiP 1–2 秒）；音轨始终取机位1并在切点做 0.1–0.2 秒交叉淡化；
+- 若两机位方向相反（镜像），尽量避免在快速移动中段切换；非切不可时优先选球飞向球门/球门球等停稳瞬间。
+
+**自动化：`scripts/rescue_switch_plan.py`**
+- 输入信号 CSV（任意固定帧率，常用 5fps）：`t, main_ball, other_ball, other_valid`；
+  - `main_ball`：主机位球/动作可见度（0–1）；`other_valid`：另一机位是否有效覆盖（0/1，来自 scene/覆盖率/清晰度）。
+- 输出 plan JSON：每个片段拆成若干 `{t0,t1,cam,transition,reason}`；中段救援段自动标 `transition="fade", fade_s=0.15`，其余 `cut`。
+- 根据 plan 生成 EDL（同一 `idx` 可拆多段，注意 `src0` 随 cam 切换）；渲染器已支持 `transition: "fade"`。
+
+```bash
+python scripts/rescue_switch_plan.py --signals out/rescue_signals.csv --clips out/clips.json \
+  --main-cam 2 --min-loss 1.2 --min-recover 2.5 --min-seg 3.0 --cooldown 8 --max-switch 1 --out out/rescue_plan.json
+```
+
+**示例流程**：主机位 cam2 在 10.0–15.0s 丢球、15.0s 后恢复 → plan 输出 `cam2 0–10s (cut)` + `cam1 10–18s (fade, ball_out_main)` + `cam2 18–35s (fade, main_recovered)`；28s 处的再次短暂丢球因 `max_switch=1` 被忽略。
+
+**验收**
+- [ ] 每次救援切换都有 `other_valid` 抽帧确认；
+- [ ] 无连续 3 秒内来回切；每片段 ≤1 次切换；镜头最短 ≥3 秒；
+- [ ] 中段切换带 fade；音频连续（机位1）；
+- [ ] 没有因切换漏掉或截断进球/射门关键帧。

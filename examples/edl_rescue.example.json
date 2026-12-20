@@ -1,0 +1,38 @@
+{
+ "period": 1,
+ "offset_s": 0.0,
+ "edl": [
+  {
+   "idx": 1,
+   "dur": 10.0,
+   "cam": 2,
+   "src0": 100.0,
+   "a_src_cam1": 100.0,
+   "b_src_cam1": 110.0,
+   "note": "cam2 main (start)"
+  },
+  {
+   "idx": 1,
+   "dur": 5.0,
+   "cam": 1,
+   "src0": 110.0,
+   "a_src_cam1": 110.0,
+   "b_src_cam1": 115.0,
+   "transition": "fade",
+   "fade_s": 0.15,
+   "note": "ball-out rescue: main cam lost ball >=1.2s, other camera valid"
+  },
+  {
+   "idx": 1,
+   "dur": 10.0,
+   "cam": 2,
+   "src0": 120.0,
+   "a_src_cam1": 120.0,
+   "b_src_cam1": 130.0,
+   "transition": "fade",
+   "fade_s": 0.15,
+   "note": "back to main after >=2.5s continuous recovery + cooldown"
+  }
+ ],
+ "shot_windows": {}
+}

@@ -19,7 +19,7 @@ It is not about "tuning one model". It is about getting five things right:
    - Dual-camera: each camera gets its own features and its own model/training, producing its own candidates and scores; scores are fused with weights and an agreement bonus.
    - Single-camera: train one visual model on that camera only, then smooth, calibrate and decode. Add a "quick-strike" channel (short burst after a dead ball + attacking line advance) to recover brief attacks, with anchors and human frame checks as safety nets.
 3. **Goal / whistle / dead-ball rules** – A single whistle is only a *stoppage timestamp*; a goal must be confirmed visually (ball in net/goal line + keeper colour + centre-kickoff team colour). Confirmed goals become hard constraints (must be covered / must be excluded).
-4. **Replay and output engineering** – Dual-camera replays are allowed only when the other camera actually captured the action; single-camera skips replays by default; camera switches happen only at clip boundaries; final output is a single H.265 file (`hvc1`, `+faststart`).
+4. **Replay and output engineering** – Dual-camera replays are allowed only when the other camera actually captured the action; single-camera skips replays by default; camera switches happen only at clip boundaries by default, while **ball-out rescue switches** require debounce (loss ≥1.2s) / hysteresis (recovery ≥2.5s) / cooldown (≥8s) / at most 1 per clip and a 0.15s dip-to-fade mid-clip; final output is a single H.265 file (`hvc1`, `+faststart`).
 
 ## Repository layout
 
@@ -41,11 +41,13 @@ It is not about "tuning one model". It is about getting five things right:
 │   ├── calibrate_offset.py          # Audio-based offset estimation for two cameras
 │   ├── whistle_audit.py             # Whistle audit (single stoppage blasts vs clustered period-end blasts)
 │   ├── dual_cam_fusion.py           # Single/dual-camera score fusion, target-duration calibration, decoding, evaluation
+│   ├── rescue_switch_plan.py        # Ball-out / tracking-loss rescue switch planner (debounce/hysteresis/cooldown/limits)
 │   ├── goal_guard.py                # Hard-constraint checker for confirmed goals
 │   └── render_multicam_edl.py       # Generic multi/single-camera EDL renderer (libx265 / hvc1)
 ├── examples/
 │   ├── edl.example.json             # Dual-camera EDL (with a replay window)
 │   ├── edl_singlecam.example.json   # Single-camera EDL (all cam=1, no replays)
+│   ├── edl_rescue.example.json      # Ball-out rescue: cam2 -> cam1 split with fade transition
 │   ├── goal_guard.example.json
 │   ├── scene.example.json           # Scene calibration example (pitch / goals / boxes / centre / colours / directions)
 │   └── scores.example.csv

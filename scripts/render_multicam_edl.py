@@ -7,6 +7,8 @@ Reads an EDL JSON:
   "period": 1, "offset_s": 0.0,
   "edl": [
     {"idx": 1, "dur": 10.0, "cam": 2, "src0": 100.0, "a_src_cam1": 100.0, "b_src_cam1": 110.0, "note": "cam2 main"},
+    {"idx": 1, "dur": 4.0, "cam": 1, "src0": 105.0, "a_src_cam1": 105.0, "b_src_cam1": 109.0,
+     "transition": "fade", "fade_s": 0.15, "note": "ball-out rescue (soft dip)"},
     ...
   ],
   "shot_windows": {"1": ["shot", 104.0, 110.0]}   # optional replays (cam1 time, other camera used)
@@ -127,15 +129,20 @@ def main():
         inputs += ['-ss', '%.2f' % e['a_src_cam1'], '-t', '%.2f' % dur, '-i', a.cam1]
         audio_idx = n_in
         vf = [bg]
+        cur = '[bg]'
         if not a.no_clock:
             off = e['a_src_cam1'] - pstart
             txt = "%%{eif\\:(t+%.1f)/60\\:d\\:2}\\:%%{eif\\:mod(t+%.1f\\,60)\\:d\\:2}" % (off, off)
             font = ('fontfile=%s:' % a.clock_font) if a.clock_font else ''
-            vf.append("[bg]drawtext=%sfontsize=30:fontcolor=0xFFDC78:x=%d:y=%d:text='%s'[vout]"
+            vf.append("[bg]drawtext=%sfontsize=30:fontcolor=0xFFDC78:x=%d:y=%d:text='%s'[vclk]"
                       % (font, a.clock_x, a.clock_y, txt))
-            vmap = '[vout]'
-        else:
-            vmap = '[bg]'
+            cur = '[vclk]'
+        if e.get('transition') == 'fade':
+            fs = float(e.get('fade_s', 0.15))
+            fs = min(fs, max(0.0, dur / 2.0))
+            vf.append("%sfade=t=in:st=0:d=%.2f,fade=t=out:st=%.2f:d=%.2f[vfin]" % (cur, fs, max(0.0, dur - fs), fs))
+            cur = '[vfin]'
+        vmap = cur
         af = 'afade=t=in:st=0:d=0.25,afade=t=out:st=%.2f:d=0.4' % max(0.0, dur - 0.45)
         cmd = [a.ffmpeg, '-y'] + inputs + ['-filter_complex', ';'.join(vf), '-map', vmap,
                '-map', '%d:a' % audio_idx, '-af', af, '-t', '%.2f' % dur] + hevc + [out]

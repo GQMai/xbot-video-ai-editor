@@ -1,6 +1,6 @@
 ---
 name: xbot-video-ai-editor
-description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent Skill，支持单机位（跟踪自动变焦/固定广角）与双机位（跟踪 + 对面机位）。包含时间校准、各机位独立高光识别、双机位交叉验证加权融合（单机位走单路模型+快攻通道）、哨声/进球/死球规则与硬约束、回放有效性判断、H.265 单文件渲染，以及用已确认人工片段做防回归校验。Use when the user asks to 剪辑足球集锦、选进攻/高光片段、重剪某一节、单机位/双机位回放、把录像自动剪成集锦，或提到 Xbot/XbotGo 录像剪辑。
+description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent Skill，支持单机位（跟踪自动变焦/固定广角）与双机位（跟踪 + 对面机位）。包含场景理解前置（球场边界/球门位置/队色自动标定）、时间校准、各机位独立高光识别、双机位交叉验证加权融合（单机位走单路模型+快攻通道）、哨声/进球/死球规则与硬约束、回放有效性判断、H.265 单文件渲染，以及用已确认人工片段做防回归校验。Use when the user asks to 剪辑足球集锦、选进攻/高光片段、重剪某一节、单机位/双机位回放、把录像自动剪成集锦，或提到 Xbot/XbotGo 录像剪辑。
 ---
 
 # Xbot Video AI Editor
@@ -14,6 +14,7 @@ description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent 
   - **单机位**：只有 `cam1.mp4`（跟踪自动变焦或固定广角均可）。
   - 另需：本场已确认样本（至少一节人工集锦或手标片段列表）；已确认进球列表（可选但强烈建议）。
 - 输出：
+  - `scene_<period>_cam<k>.json`：每节每机位的场景标定（球场多边形、球门/禁区/中圈 ROI、两队+门将颜色、攻防方向、机位类型）；
   - `clips_<period>.json`：最终高光片段（含每段来源、分数/交叉验证标记或单机位标记）；
   - `edl_<period>.json` + `*_replay.json`：EDL（双机位含正片机位与回放窗口；单机位全部 `cam=1`、无回放）；
   - `*_h265.mp4`：H.265/hvc1 成片；
@@ -32,14 +33,24 @@ description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent 
 - 用 `ffprobe` 记录各机位的分辨率、帧率、时长、音轨；统一在临时目录 `_work/` 存放中间文件，原始素材只读、不覆盖。
 - 明确每节的机位1源秒区间 `[period_start, period_end]`；所有时间以**机位1源秒**为主时间轴。
 
+### 0.5 场景理解与球场/队色标定（推荐前置，单/双机位通用）
+- 每节每机位取 3–5 张广角/开球参考帧，运行 `scripts/scene_setup.py --frame ref.jpg --boxes boxes.csv --out scene_raw.json` 得到初值：
+  - **球场边界**：HSV 草地掩膜 → 最大轮廓多边形 + `pitch_area_frac`；
+  - **球门候选**：白色结构（门柱/横梁/白线）候选框；
+  - **队色**：人物框躯干像素做 HSV 圆形 2-means，得到两队色相中心与占比（聚类前剔除门将/裁判）。
+- **必须目视复核**并补全为 `scene_<period>_cam<k>.json`：球场多边形、`goal_home/goal_away` ROI、`box_home/box_away`、`center_circle`、两队场上颜色 + 双方门将颜色、本节攻防方向（哪队向画面左/右进攻）、机位类型与 `verified_frames`。不同节可能换边，**每节重新确认**。
+- 场景信息进入下游：①只统计球场多边形内人员（过滤替补席/观众/裁判）；②用球门/边线/禁区关键点估计单应或相对球门线进度，把阵线 `x` 变成"进攻方向 0→1"的归一化进度（两机位同语义，减小镜像/变焦影响）；③队色按 scene 自动分类；④球门 ROI 辅助射门/进球候选与回放有效性；⑤中圈 ROI 占位队色辅助验证进球归属；⑥禁区占位辅助快攻/头球通道。
+- 详见 `references/00-scene-understanding-and-pitch-calibration.md`。
+
 ### 1. 双机位同步校准（仅双机位；单机位跳过）
 - 估计 `offset`：`t_cam2 = t_cam1 + offset`（通常为整十秒级常数）。用 `scripts/calibrate_offset.py` 做音频互相关，再用画面里可读的时钟/同一事件/哨声至少 10 个点复核，确认漂移 < 0.3s。
 - 用一次"已知攻防方向"的回合校准两队球衣色与屏幕方向（机位2 往往左右镜像），写入配置，不要靠猜。
 
 ### 2. 各机位独立识别（双机位禁止串联依赖；单机位只训一路）
 - 对每个机位分别做 5fps 采样与特征：
-  - 人/队色：YOLO 人体框 + HSV 色相分桶 → 两队人数、两队 x 坐标中位数；
+  - 人/队色：YOLO 人体框（仅保留 `scene.pitch_polygon` 内）+ 按 `scene.team_colors` 分类 → 两队人数、阵线进度（归一化 0→1，或 x 中位数）；
   - 摇摄与运动：相位相关测帧间 dx + 灰度帧差 motion；
+  - 场景衍生（来自 `scene.json`）：禁区内人数/占位、中圈占位、球门 ROI 内球检测候选（有球模型时）；
   - 可选：球检测、控球权重、10Hz 音频频带（只属于该机位的音轨）。
 - 用本场已确认片段做弱标签：双机位**每台机位各自训练模型、各自推理**，输出逐帧概率 `s_cam1(t)`、`s_cam2(t)`；单机位只训练该机位的 1 个模型输出 `s(t)`。保留时间块 OOF 结果用于评估，避免用样本内分数自欺。
 - 单机位可额外计算单机位快攻通道（停顿基线 + 2s 内 motion 激增 ≥2.5× + 进攻方阵线前推 ≥350px），仅作候选、不混入主分，需抽帧确认。
@@ -87,6 +98,7 @@ description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent 
 
 ## 质量门槛（交付前逐项检查）
 
+- [ ] 每节每机位有经目视复核的 `scene.json`（球场/球门/禁区/中圈 ROI、队色+门将色、攻防方向）；
 - [ ] （双机位）offset 已用 ≥10 个点复核；
 - [ ] （双机位）每台机位都有独立模型/OOF 指标，融合权重有依据；
 - [ ] （单机位）单路模型 OOF 指标 + 目标时长阈值校准；快攻候选均经抽帧确认；
@@ -100,6 +112,7 @@ description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent 
 
 | 脚本 | 作用 |
 |---|---|
+| `scripts/scene_setup.py` | 场景理解初值：球场草地掩膜/多边形、白色球门候选、人物框躯干 HSV 2-means 队色中心、球场占比 |
 | `scripts/calibrate_offset.py` | （双机位）两个 16k 单声道 wav 的互相关，估计 `t_cam2 - t_cam1` 偏移 |
 | `scripts/whistle_audit.py` | 哨声审计：窄带+集中度+提升度，输出单声哨段与成簇节末哨 |
 | `scripts/dual_cam_fusion.py` | 双机位分数融合（不传 `--cam2` 即单机位模式）、按目标时长校准阈值、迟滞解码、与 GT 对比输出指标 |
@@ -108,6 +121,7 @@ description: 从 Xbot / XbotGo 足球录像自动剪出高光集锦的 AI Agent 
 
 ## 参考文档
 
+- `references/00-scene-understanding-and-pitch-calibration.md` — 场景理解前置：球场边界、球门位置、队色自动标定与下游用法
 - `references/01-setup-and-calibration.md` — 素材、同步、帧率与漂移
 - `references/02-highlight-detection.md` — 特征、模型、融合、指标与回归
 - `references/03-goal-and-whistle-rules.md` — 哨声/进球/死球规则与硬约束

@@ -11,8 +11,9 @@
 
 A battle-tested methodology plus reusable scripts for night amateur football with auto-tracking or fixed cameras, packaged as a general Agent Skill (drop it into `.trae/skills/`, `.claude/skills/`, etc.).
 
-It is not about "tuning one model". It is about getting four things right:
+It is not about "tuning one model". It is about getting five things right:
 
+0. **Scene understanding first** – Detect the pitch boundary, both goal / penalty-box / centre-circle regions, both teams' outfield colours and keeper colours, and each period's attacking direction; store them in a visually verified `scene.json`. Downstream features only count in-pitch people, use normalised progress, and base goal/replay/kickoff decisions on ROIs.
 1. **Timeline alignment** – For dual-camera footage, map camera 2 onto camera 1's timeline with audio cross-correlation and verify at multiple visual points. Single-camera mode skips this step.
 2. **Detection (dual: independent + cross-validation; single: one model + event channel)**
    - Dual-camera: each camera gets its own features and its own model/training, producing its own candidates and scores; scores are fused with weights and an agreement bonus.
@@ -27,6 +28,7 @@ It is not about "tuning one model". It is about getting four things right:
 ├── SKILL.md                         # Main skill: triggers, workflow, acceptance checks
 ├── README.md / README.en.md         # Chinese / English docs
 ├── references/
+│   ├── 00-scene-understanding-and-pitch-calibration.md # Scene understanding: pitch / goals / team colours
 │   ├── 01-setup-and-calibration.md  # Footage checks, dual-camera sync and calibration
 │   ├── 02-highlight-detection.md    # Features, per-camera models, fusion, metrics, regression checks
 │   ├── 03-goal-and-whistle-rules.md # Whistle audit, visual goal confirmation, goal_guard
@@ -35,6 +37,7 @@ It is not about "tuning one model". It is about getting four things right:
 │   ├── 06-lessons-learned.md        # Pitfalls and lessons
 │   └── 07-single-camera-mode.md     # End-to-end single-camera workflow and caveats
 ├── scripts/
+│   ├── scene_setup.py               # Scene-setup helper: pitch polygon / goal candidates / team hue clustering
 │   ├── calibrate_offset.py          # Audio-based offset estimation for two cameras
 │   ├── whistle_audit.py             # Whistle audit (single stoppage blasts vs clustered period-end blasts)
 │   ├── dual_cam_fusion.py           # Single/dual-camera score fusion, target-duration calibration, decoding, evaluation
@@ -44,6 +47,7 @@ It is not about "tuning one model". It is about getting four things right:
 │   ├── edl.example.json             # Dual-camera EDL (with a replay window)
 │   ├── edl_singlecam.example.json   # Single-camera EDL (all cam=1, no replays)
 │   ├── goal_guard.example.json
+│   ├── scene.example.json           # Scene calibration example (pitch / goals / boxes / centre / colours / directions)
 │   └── scores.example.csv
 ├── LICENSE
 └── README.md
@@ -52,6 +56,11 @@ It is not about "tuning one model". It is about getting four things right:
 ## Quick start (dual-camera)
 
 ```bash
+# 0) Scene setup (per period per camera): reference frame -> pitch polygon / goal candidates / team hues,
+#    then visually verify and write scene.json
+python scripts/scene_setup.py --frame data/ref_p1_cam2.jpg --boxes out/boxes_p1_cam2.csv \
+  --out out/scene_p1_cam2_raw.json
+
 # 1) Inspect footage (resolution / fps / duration / audio)
 ffprobe -v error -show_entries format=duration -show_entries stream=codec_name,width,height,r_frame_rate \
   -of default=nw=1 data/cam1.mp4 data/cam2.mp4
@@ -82,6 +91,11 @@ python scripts/render_multicam_edl.py \
 ## Quick start (single-camera)
 
 ```bash
+# 0) Scene setup (recommended for single-camera too): reference frame -> pitch boundary / goal ROIs /
+#    team colours / attacking direction -> scene.json
+python scripts/scene_setup.py --frame data/ref_p1_cam1.jpg --boxes out/boxes_p1_cam1.csv \
+  --out out/scene_p1_cam1_raw.json
+
 # 1) Extract audio + whistle audit (same as dual-camera; no offset needed)
 ffmpeg -y -i data/cam1.mp4 -vn -ac 1 -ar 16000 data/cam1.wav
 python scripts/whistle_audit.py data/cam1.wav --out out/whistles.json
@@ -117,6 +131,7 @@ The agent loads `SKILL.md` when you ask for "cut a football highlight reel", "pi
 
 - **Works with**: single-camera (auto-tracking zoom or fixed wide) and dual-camera setups (XbotGo-style tracking camera + opposite camera); amateur 8-a-side / 11-a-side; night or floodlit pitches; no commentary and no scoreboard (commentary/scoreboard footage can use extra channels).
 - **Single-camera caveat**: there is no cross-camera validation channel, so quality depends more on confirmed samples, anchors and manual frame checks; replays are skipped by default. See `references/07-single-camera-mode.md`.
+- **Scene-setup caveat**: `scene_setup.py` only proposes initial pitch polygons, goal candidates and team hue centres; every ROI and colour must be visually verified before writing `scene.json`. See `references/00-scene-understanding-and-pitch-calibration.md`.
 - **Data requirement**: you need confirmed examples from the match (even one manually edited period or ~20 labelled intervals) to calibrate thresholds/weights. Without them only conservative defaults are possible and quality drops noticeably.
 - **Honest limits**: purely signal-based features (motion / pan / jersey colour / audio) reach frame-level AUC ≈ 0.68–0.78 for "attack highlights" and cannot replace visual confirmation. Always keep a human/frame review pass, especially for short quick strikes and set pieces.
 - **Privacy**: this repository contains no real footage, team names, dates, venues, scores or local paths; all examples are anonymised placeholders.

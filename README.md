@@ -11,8 +11,9 @@
 
 一套面向「夜间业余足球 / 自动跟拍或固定机位」的实战剪辑方法论 + 可复用脚本，打包为通用 Skill（可直接放到 `.trae/skills/`、`.claude/skills/` 等 Agent 技能目录使用）。
 
-核心不是「调一个模型」，而是把四件事做对：
+核心不是「调一个模型」，而是把五件事做对：
 
+0. **场景理解前置**：先识别球场边界、双方球门/禁区/中圈位置、两队场上色与门将色、每节攻防方向，落盘 `scene.json` 并目视复核；后续特征只统计场内人员、阵线用归一化进度、进球/回放/开球判定都有 ROI 依据。
 1. **时间轴对齐**：双机位先用音频互相关 + 画面多点复核把机位 2 映射到机位 1；单机位跳过这一步。
 2. **识别（双机位：独立 + 交叉验证；单机位：单路 + 事件通道）**：
    - 双机位：每台机位只用自己画面的特征各自训练/推理，得到各自候选与分数，再按权重融合（含一致性加分）；
@@ -27,6 +28,7 @@
 ├── SKILL.md                         # Skill 主文件：触发条件、工作流、验收标准
 ├── README.md / README.en.md         # 中/英文说明
 ├── references/
+│   ├── 00-scene-understanding-and-pitch-calibration.md # 场景理解前置：球场边界/球门/队色标定
 │   ├── 01-setup-and-calibration.md  # 素材检查、双机位同步与校准
 │   ├── 02-highlight-detection.md    # 单机位特征/模型、双机位融合、指标与回归校验
 │   ├── 03-goal-and-whistle-rules.md # 哨声审计、视觉确认进球、goal_guard 硬约束
@@ -35,6 +37,7 @@
 │   ├── 06-lessons-learned.md        # 踩坑清单与经验教训
 │   └── 07-single-camera-mode.md     # 单机位完整流程与注意事项
 ├── scripts/
+│   ├── scene_setup.py               # 场景理解初值：球场多边形/球门候选/队色聚类
 │   ├── calibrate_offset.py          # 双机位音频偏移估计
 │   ├── whistle_audit.py             # 哨声审计（单声死球哨 vs 成簇终场哨）
 │   ├── dual_cam_fusion.py           # 单/双机位分数融合、阈值校准、候选片段解码与评估
@@ -44,6 +47,7 @@
 │   ├── edl.example.json             # 双机位 EDL（含回放窗口）
 │   ├── edl_singlecam.example.json   # 单机位 EDL（全部 cam=1，无回放）
 │   ├── goal_guard.example.json
+│   ├── scene.example.json           # 场景标定示例（球场/球门/禁区/中圈/队色/攻防方向）
 │   └── scores.example.csv
 ├── LICENSE
 └── README.md
@@ -52,6 +56,10 @@
 ## 快速开始（双机位）
 
 ```bash
+# 0) 场景理解（每节每机位）：参考帧 -> 球场多边形/球门候选/队色中心，再目视复核写入 scene.json
+python scripts/scene_setup.py --frame data/ref_p1_cam2.jpg --boxes out/boxes_p1_cam2.csv \
+  --out out/scene_p1_cam2_raw.json
+
 # 1) 检查素材（分辨率/帧率/时长/音轨）
 ffprobe -v error -show_entries format=duration -show_entries stream=codec_name,width,height,r_frame_rate \
   -of default=nw=1 data/cam1.mp4 data/cam2.mp4
@@ -82,6 +90,10 @@ python scripts/render_multicam_edl.py \
 ## 快速开始（单机位）
 
 ```bash
+# 0) 场景理解（单机位同样推荐）：参考帧 -> 球场边界/球门 ROI/队色/攻防方向，写入 scene.json
+python scripts/scene_setup.py --frame data/ref_p1_cam1.jpg --boxes out/boxes_p1_cam1.csv \
+  --out out/scene_p1_cam1_raw.json
+
 # 1) 抽取音频 + 哨声审计（同双机位，无需 offset）
 ffmpeg -y -i data/cam1.mp4 -vn -ac 1 -ar 16000 data/cam1.wav
 python scripts/whistle_audit.py data/cam1.wav --out out/whistles.json
@@ -116,6 +128,7 @@ Agent 会在你提出「剪辑 Xbot 足球集锦 / 选高光片段 / 重剪某�
 
 - **适用**：单机位（跟踪自动变焦 / 固定广角）或双机位（如 XbotGo 类自动跟踪相机 + 对面机位）、业余 8 人/11 人制、夜间或灯光球场、无解说无记分牌；也适用于有解说/记分牌素材（可额外利用）。
 - **单机位说明**：没有交叉验证通道，质量更依赖已确认样本、锚点与人工抽帧复核；默认不做回放；详见 `references/07-single-camera-mode.md`。
+- **场景理解说明**：`scene_setup.py` 只提供球场/球门/队色初值，任何 ROI 与队色都必须目视复核后写入 `scene.json` 再用；详见 `references/00-scene-understanding-and-pitch-calibration.md`。
 - **数据依赖**：需要本场人工确认样本（哪怕一节人工集锦或 20 段手标区间）来做阈值与权重校准；没有样本时只能给保守默认值，质量会明显下降。
 - **诚实限制**：纯视觉/音频信号模型对"进攻集锦"的帧级 AUC 上限约 0.68–0.78，不能替代视觉确认；每节务必保留人工/视觉抽查环节，尤其是短促快攻与定位球。
 - **隐私**：本仓库不含任何真实比赛素材、队名、日期、场地、比分或个人路径；示例均为脱敏占位数据。

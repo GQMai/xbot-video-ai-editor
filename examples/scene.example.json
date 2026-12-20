@@ -1,0 +1,21 @@
+{
+ "period": 1,
+ "camera": "cam2",
+ "frame_size": [1920, 1080],
+ "pitch_polygon": [[0.06, 0.22], [0.94, 0.22], [1.0, 0.95], [0.0, 0.95]],
+ "pitch_area_frac": 0.62,
+ "goal_near": {"roi": [[0.42, 0.30], [0.47, 0.30], [0.47, 0.46], [0.42, 0.46]], "verified": true},
+ "goal_far": {"roi": [[0.86, 0.33], [0.90, 0.33], [0.90, 0.44], [0.86, 0.44]], "verified": true},
+ "box_home": [[0.80, 0.30], [0.98, 0.30], [0.98, 0.70], [0.80, 0.70]],
+ "box_away": [[0.02, 0.30], [0.20, 0.30], [0.20, 0.70], [0.02, 0.70]],
+ "center_circle": {"center": [0.50, 0.62], "r": 0.08},
+ "team_colors": {
+  "home": {"hue_deg": 300, "name": "red/magenta"},
+  "away": {"hue_deg": 54, "name": "yellow"},
+  "gk_home": {"hue_deg": 0, "name": "white/low-sat"},
+  "gk_away": {"hue_deg": 54, "name": "yellow"}
+ },
+ "attack_dir": {"home": "left_to_right", "away": "right_to_left"},
+ "camera_type": "fixed_wide",
+ "verified_frames": 3
+}
